@@ -25,6 +25,11 @@ const expenseSchema = new mongoose.Schema({
     required: true,
     index: true,
   },
+  kind: {
+    type: String,
+    enum: ["expense", "settlement"],
+    default: "expense",
+  },
   title: {
     type: String,
     maxlength: [50, "Title must have 50 characters or fewer."],

@@ -32,6 +32,21 @@ function errorHandler(error, _, response, next) {
     return;
   }
 
+  if (error.name === "CastError") {
+    response.status(400).json({ error: "Invalid identifier." });
+    return;
+  }
+
+  if (error.name === "ForbiddenError" || error.statusCode === 403) {
+    response.status(403).json({ error: error.message || "Forbidden." });
+    return;
+  }
+
+  if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
+    response.status(error.statusCode).json({ error: error.message || "Request failed." });
+    return;
+  }
+
   if (error.code === 11000) {
     const keyPattern = error.keyPattern || {};
     const duplicateFields = Object.keys(keyPattern);
@@ -64,6 +79,7 @@ function errorHandler(error, _, response, next) {
     return;
   }
 
+  console.error("Unhandled server error:", error);
   response.status(500).json({ error: "Internal server error." });
 }
 

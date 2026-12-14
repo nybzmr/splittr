@@ -15,6 +15,9 @@ function createApp({ corsOrigin = "http://localhost:3000" } = {}) {
   app.use(groupsRouter);
   app.use(expensesRouter);
   app.use(debtsRouter);
+  app.use((_, response) => {
+    response.status(404).json({ error: "Endpoint not found." });
+  });
   app.use(errorHandler);
   return app;
 }

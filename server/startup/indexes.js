@@ -4,6 +4,7 @@ const models = [
   require("../models/debt"),
   require("../models/optimised_debt"),
   require("../models/expense"),
+  require("../models/idempotency_key"),
 ];
 
 async function syncDatabaseIndexes() {

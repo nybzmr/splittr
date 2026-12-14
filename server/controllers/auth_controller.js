@@ -1,7 +1,6 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const userModel = require("../models/user");
-const userDebtModel = require("../models/user_debt");
 const { RequestValidationError } = require("../middleware/errors");
 
 function createToken(user) {
@@ -19,9 +18,6 @@ function publicUser(user) {
 
 exports.register = async (request, response) => {
   const { username, firstName, lastName, password } = request.body;
-  if (!password || typeof password !== "string" || password.length < 6) {
-    throw new RequestValidationError("Password must have at least 6 characters.");
-  }
 
   const existing = await userModel.findOne({ username: username.toLowerCase() });
   if (existing) return response.status(409).json({ error: "Username already exists." });
@@ -32,10 +28,17 @@ exports.register = async (request, response) => {
 };
 
 exports.login = async (request, response) => {
+  if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) {
+    throw new RequestValidationError("Request body must be a JSON object.");
+  }
   const username = String(request.body.username || "").trim().toLowerCase();
-  const password = request.body.password;
+  const password = typeof request.body.password === "string" ? request.body.password : "";
+  if (!username || !password) {
+    return response.status(401).json({ error: "Invalid username or password." });
+  }
+
   const user = await userModel.findOne({ username });
-  if (!user || !(await bcrypt.compare(password || "", user.passwordHash))) {
+  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
     return response.status(401).json({ error: "Invalid username or password." });
   }
   response.json({ token: createToken(user), user: publicUser(user) });
@@ -45,34 +48,18 @@ exports.me = async (request, response) => {
   response.json({ user: publicUser(request.user) });
 };
 
-exports.updatePasswordHashRequirementNote = async function () {
-  await userDebtModel.deleteMany({});
-};
-
-
 exports.updateProfile = async (request, response) => {
-  const { firstName, lastName, password } = request.body;
   const updates = {};
-
-  if (firstName !== undefined) {
-    const value = String(firstName).trim();
-    if (!value) return response.status(400).json({ error: "First name cannot be empty." });
-    updates.firstName = value;
-  }
-  if (lastName !== undefined) {
-    const value = String(lastName).trim();
-    if (!value) return response.status(400).json({ error: "Last name cannot be empty." });
-    updates.lastName = value;
-  }
-  if (password !== undefined && password !== "") {
-    if (String(password).length < 6) return response.status(400).json({ error: "Password must have at least 6 characters." });
-    updates.passwordHash = await bcrypt.hash(String(password), 10);
+  if (request.body.firstName !== undefined) updates.firstName = request.body.firstName;
+  if (request.body.lastName !== undefined) updates.lastName = request.body.lastName;
+  if (request.body.password !== undefined) {
+    updates.passwordHash = await bcrypt.hash(request.body.password, 10);
   }
 
-  if (Object.keys(updates).length === 0) {
-    return response.status(400).json({ error: "No profile changes were provided." });
-  }
-
-  const user = await userModel.findByIdAndUpdate(request.user._id, updates, { new: true, runValidators: true });
+  const user = await userModel.findByIdAndUpdate(request.user._id, updates, {
+    new: true,
+    runValidators: true,
+  });
+  if (!user) return response.status(404).json({ error: "User account not found." });
   response.json({ user: publicUser(user) });
 };
