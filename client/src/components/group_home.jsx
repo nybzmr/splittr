@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import "../styles/group_home.css";
 import { apiPath } from "../api";
+import { createIdempotencyKey } from "../utils/money";
 
 async function request(path, options = {}) {
   const response = await fetch(apiPath(path), options);
@@ -16,27 +17,11 @@ function GroupHome(props) {
   const [inviteCode, setInviteCode] = useState("");
   const [message, setMessage] = useState("");
   const [busyAction, setBusyAction] = useState("");
-  // useEffect(() => {
-  //   if (guest) return;
-  //   let active = true;
-  //   (async () => {
-  //     try {
-  //       const list = await request("/groups", props.authOptions());
-  //       if (active) {
-  //         setGroups(list);
-  //         setMessage("");
-  //       }
-  //     } catch (e) {
-  //       if (active) setMessage(e.message);
-  //     }
-  //   })();
-  //   return () => {
-  //     active = false;
-  //   };
-  // }, [props.groups, guest, props.authOptions]);
-  useEffect(() => {
-  setGroups(props.groups || []);
-  }, [props.groups]);
+
+  const submittingRef = useRef(false);
+  const createIdemRef = useRef(createIdempotencyKey());
+  const joinIdemRef = useRef(createIdempotencyKey());
+
   useEffect(() => {
     setGroups(props.groups || []);
   }, [props.groups]);
@@ -48,42 +33,71 @@ function GroupHome(props) {
   async function createGroup(e) {
     e.preventDefault();
     if (guest) return requireAuth();
-    if (!groupName.trim()) return;
+    const trimmed = groupName.trim();
+    if (!trimmed) {
+      setMessage("Please enter a group name.");
+      return;
+    }
+    if (submittingRef.current) return;
+
+    submittingRef.current = true;
+    setMessage("");
     setBusyAction("create");
     try {
       const group = await request("/groups", {
         ...props.authOptions(),
         method: "POST",
-        headers: { "Content-Type": "application/json", ...props.authHeaders() },
-        body: JSON.stringify({ name: groupName.trim() }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": createIdemRef.current,
+          ...props.authHeaders(),
+        },
+        body: JSON.stringify({ name: trimmed }),
       });
       setGroupName("");
+      createIdemRef.current = createIdempotencyKey();
       props.onRefreshGroups?.();
       props.onSelectGroup(group._id);
-    } catch (e) {
-      setMessage(e.message);
+    } catch (err) {
+      setMessage(err.message);
     } finally {
+      submittingRef.current = false;
       setBusyAction("");
     }
   }
+
   async function joinGroup(e) {
     e.preventDefault();
     if (guest) return requireAuth();
-    if (!inviteCode.trim()) return;
+    const cleaned = inviteCode.trim().toUpperCase();
+    if (!cleaned) {
+      setMessage("Please enter an invite code.");
+      return;
+    }
+    if (submittingRef.current) return;
+
+    submittingRef.current = true;
+    setMessage("");
     setBusyAction("join");
     try {
       const group = await request("/groups/join", {
         ...props.authOptions(),
         method: "POST",
-        headers: { "Content-Type": "application/json", ...props.authHeaders() },
-        body: JSON.stringify({ inviteCode: inviteCode.trim() }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": joinIdemRef.current,
+          ...props.authHeaders(),
+        },
+        body: JSON.stringify({ inviteCode: cleaned }),
       });
       setInviteCode("");
+      joinIdemRef.current = createIdempotencyKey();
       props.onRefreshGroups?.();
       props.onSelectGroup(group._id);
-    } catch (e) {
-      setMessage(e.message);
+    } catch (err) {
+      setMessage(err.message);
     } finally {
+      submittingRef.current = false;
       setBusyAction("");
     }
   }
@@ -92,9 +106,7 @@ function GroupHome(props) {
     <div className="groups-page">
       <div className="groups-hero">
         <span className="eyebrow">Workspace</span>
-        <h1>
-          {guest ? "Shared expenses, without the clutter." : "Your groups"}
-        </h1>
+        <h1>{guest ? "Shared expenses, without the clutter." : "Your groups"}</h1>
         <p>
           {guest
             ? "Create a space for trips, roommates, dinners, and shared budgets. Sign in only when you are ready to save changes."
@@ -112,20 +124,24 @@ function GroupHome(props) {
           </div>
           <input
             value={groupName}
-            onChange={(e) => setGroupName(e.target.value)}
+            disabled={!!busyAction}
+            onChange={(e) => {
+              createIdemRef.current = createIdempotencyKey();
+              setGroupName(e.target.value);
+            }}
             placeholder="e.g. Goa trip"
             maxLength={50}
           />
-          <button
-            type="submit"
-            className="button button-primary"
-            disabled={!!busyAction}
-          >
-            {busyAction === "create"
-              ? "Creating…"
-              : guest
-                ? "Log in to create"
-                : "Create group"}
+          <button type="submit" className="button button-primary" disabled={!!busyAction}>
+            {busyAction === "create" ? (
+              <span className="btn-busy">
+                <span className="btn-spinner" /> Creating…
+              </span>
+            ) : guest ? (
+              "Log in to create"
+            ) : (
+              "Create group"
+            )}
           </button>
         </form>
         <form className="action-card" onSubmit={joinGroup}>
@@ -137,20 +153,23 @@ function GroupHome(props) {
           </div>
           <input
             value={inviteCode}
-            onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-            placeholder="AB12CD34"
-            maxLength={8}
-          />
-          <button
-            type="submit"
-            className="button button-secondary"
             disabled={!!busyAction}
-          >
-            {busyAction === "join"
-              ? "Joining…"
-              : guest
-                ? "Log in to join"
-                : "Join group"}
+            onChange={(e) => {
+              joinIdemRef.current = createIdempotencyKey();
+              setInviteCode(e.target.value.replace(/\s+/g, "").toUpperCase().slice(0, 8));
+            }}
+            placeholder="AB12CD34"
+          />
+          <button type="submit" className="button button-secondary" disabled={!!busyAction}>
+            {busyAction === "join" ? (
+              <span className="btn-busy">
+                <span className="btn-spinner" /> Joining…
+              </span>
+            ) : guest ? (
+              "Log in to join"
+            ) : (
+              "Join group"
+            )}
           </button>
         </form>
       </div>
@@ -166,9 +185,7 @@ function GroupHome(props) {
           <div className="guest-lock">S</div>
           <div>
             <strong>Log in to see your existing groups</strong>
-            <span>
-              Your groups and shared balances are private to your account.
-            </span>
+            <span>Your groups and shared balances are private to your account.</span>
           </div>
           <button className="button button-ghost" onClick={requireAuth}>
             Log in
@@ -188,14 +205,10 @@ function GroupHome(props) {
               onClick={() => props.onSelectGroup(group._id)}
             >
               <div className="workspace-card-top">
-                <div className="workspace-mark">
-                  {group.name[0]?.toUpperCase()}
-                </div>
+                <div className="workspace-mark">{group.name[0]?.toUpperCase()}</div>
                 <div className="workspace-card-meta">
                   <span>{group.members?.length || 0} members</span>
-                  <span
-                    className={`workspace-status ${group.smartSplitEnabled ? "active" : ""}`}
-                  >
+                  <span className={`workspace-status ${group.smartSplitEnabled ? "active" : ""}`}>
                     {group.smartSplitEnabled ? "Smart Split on" : "Standard"}
                   </span>
                 </div>
@@ -212,4 +225,5 @@ function GroupHome(props) {
     </div>
   );
 }
+
 export default GroupHome;
